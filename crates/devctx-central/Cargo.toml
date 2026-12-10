@@ -12,6 +12,7 @@ devctx-core.workspace = true
 devctx-store = { path = "../devctx-store" }
 devctx-embed = { path = "../devctx-embed" }
 devctx-memory = { path = "../devctx-memory" }
+devctx-supabase = { path = "../devctx-supabase" }
 thiserror.workspace = true
 serde.workspace = true
 serde_yaml.workspace = true

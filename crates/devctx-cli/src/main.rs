@@ -3267,6 +3267,55 @@ fn cmd_memories_import(file: &std::path::Path, scope: Option<&str>, dry_run: boo
     let dim = configured_dimension(&cfg);
     for (key, incoming) in by_key {
         let central = key.starts_with('@');
+
+        // When the shared tiers are backed by Supabase, a central key cannot be
+        // written through a raw DuckDB `Store`: route it through `Central`, which
+        // re-embeds with the pinned API model and upserts into the hosted store.
+        // This is the migration path from a local `central.duckdb` into Supabase.
+        let supabase = central
+            && devctx_central::CentralPaths::resolve()
+                .ok()
+                .and_then(|p| devctx_central::CentralConfig::load_or_default(&p.config).ok())
+                .map(|c| c.shared.is_supabase())
+                .unwrap_or(false);
+        if supabase {
+            let c = Central::open().context("opening the Supabase-backed central store")?;
+            let (scope, group) = match key.strip_prefix("@group:") {
+                Some(g) => ("group".to_string(), g.to_string()),
+                None => ("global".to_string(), String::new()),
+            };
+            let (mut added, mut skipped) = (0usize, 0usize);
+            for line in incoming {
+                if dry_run {
+                    added += 1;
+                    continue;
+                }
+                let m = &line.memory;
+                let res = c.remember(&devctx_memory::RememberRequest {
+                    title: m.title.clone(),
+                    content: m.content.clone(),
+                    memory_type: m.memory_type.clone(),
+                    topic_key: m.topic_key.clone(),
+                    tags: m.tags.clone(),
+                    scope: scope.clone(),
+                    group: group.clone(),
+                    author: m.author.clone(),
+                    repo: m.repo.clone(),
+                    branch: m.branch.clone(),
+                    files: m.files.clone(),
+                    now: devctx_central::now_stamp(),
+                    ..Default::default()
+                })?;
+                match res.status {
+                    devctx_memory::RememberStatus::Duplicate => skipped += 1,
+                    _ => added += 1,
+                }
+            }
+            let verb = if dry_run { "would import" } else { "imported" };
+            println!("{verb} {added} memories into `{key}` (supabase) · {skipped} already present");
+            continue;
+        }
+
         let store = store_for_key(&cfg, central)?;
         let mut existing = store.all_memories(&key)?;
         let mut report = transfer_apply::ImportReport::default();

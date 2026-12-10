@@ -76,6 +76,41 @@ pub struct Defaults {
     pub storage: Option<Storage>,
 }
 
+/// `shared:` section — where the shared tiers (group/global memories and the
+/// project registry) are stored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Shared {
+    /// `local` (the default — a per-machine `central.duckdb`) or `supabase`
+    /// (a hosted Postgres + pgvector store the whole team reads and writes).
+    #[serde(default = "default_backend")]
+    pub backend: String,
+    /// Supabase project URL, used when [`crate`]'s `DEVCTX_SUPABASE_URL` is
+    /// unset. The API key and team id are never written here — they come from
+    /// the environment, like `OPENAI_API_KEY`.
+    #[serde(default)]
+    pub url: String,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            backend: default_backend(),
+            url: String::new(),
+        }
+    }
+}
+
+fn default_backend() -> String {
+    "local".to_string()
+}
+
+impl Shared {
+    /// Whether the shared tiers are backed by Supabase.
+    pub fn is_supabase(&self) -> bool {
+        self.backend.eq_ignore_ascii_case("supabase")
+    }
+}
+
 /// `reindex:` section — the daemon's optional background refresh.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Reindex {
@@ -97,6 +132,9 @@ pub struct CentralConfig {
     /// `defaults:` section.
     #[serde(default)]
     pub defaults: Defaults,
+    /// `shared:` section — the shared-tier backend (local DuckDB or Supabase).
+    #[serde(default)]
+    pub shared: Shared,
     /// `reindex:` section.
     #[serde(default)]
     pub reindex: Reindex,

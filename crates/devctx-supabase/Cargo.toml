@@ -1,0 +1,18 @@
+[package]
+name = "devctx-supabase"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+devctx-core = { workspace = true }
+devctx-embed = { path = "../devctx-embed", default-features = false }
+devctx-memory = { path = "../devctx-memory" }
+devctx-store = { path = "../devctx-store" }
+devctx-chunk = { path = "../devctx-chunk" }
+serde = { workspace = true }
+serde_json = "1"
+thiserror = { workspace = true }
+ureq = { version = "2", features = ["json"] }

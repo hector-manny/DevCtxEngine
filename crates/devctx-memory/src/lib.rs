@@ -65,7 +65,11 @@ pub fn group_project(group: &str) -> String {
 }
 
 /// The `project` a memory is stored under, given its requested scope.
-fn identity_project(req: &RememberRequest) -> String {
+///
+/// Public so an alternative backend (e.g. the Supabase shared store) computes a
+/// memory's identity key — and therefore its deduplication and id — identically
+/// to the DuckDB path.
+pub fn identity_project(req: &RememberRequest) -> String {
     if is_global(&req.scope) {
         GLOBAL_PROJECT.to_string()
     } else if is_group(&req.scope) && !req.group.is_empty() {
@@ -432,7 +436,9 @@ fn check_dim(store: &Store, embedder: &dyn EmbeddingProvider) -> Result<()> {
 }
 
 /// Normalize content for dedup: lowercased, whitespace-collapsed.
-fn normalize(content: &str) -> String {
+///
+/// Public so an alternative backend derives the same `normalized_hash`.
+pub fn normalize(content: &str) -> String {
     content
         .to_lowercase()
         .split_whitespace()
@@ -440,7 +446,8 @@ fn normalize(content: &str) -> String {
         .join(" ")
 }
 
-fn sha_hex(s: &str) -> String {
+/// SHA-256 as lowercase hex. Public so an alternative backend hashes identically.
+pub fn sha_hex(s: &str) -> String {
     let digest = Sha256::digest(s.as_bytes());
     let mut out = String::with_capacity(64);
     for b in digest.iter() {
@@ -451,7 +458,9 @@ fn sha_hex(s: &str) -> String {
 }
 
 /// Deterministic memory id from project + normalized content hash.
-fn memory_id(project: &str, normalized_hash: &str) -> String {
+///
+/// Public so an alternative backend assigns the same id to the same content.
+pub fn memory_id(project: &str, normalized_hash: &str) -> String {
     let h = sha_hex(&format!("{project}:{normalized_hash}"));
     format!("mem_{}", &h[..24])
 }

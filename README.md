@@ -256,6 +256,7 @@ reports `mcp.binary_replaced`). Details in
 
 - [Configuration](docs/11-configuration.md) — project and central config, environment variables, MCP clients
 - [The Central Store](docs/12-central-store.md) — registry, global memories, the daemon
+- [Team sharing with Supabase](docs/14-team-sharing-supabase.md) — shared memories over Postgres + pgvector
 - [Keeping the index fresh](docs/13-keeping-the-index-fresh.md) — hooks, watch, reindex, exclusions
 - [Architecture](docs/02-architecture.md) · [Models & tuning](docs/09-models-and-tuning.md) · [Design decisions](docs/08-design-decisions.md)
 - [Changelog](CHANGELOG.md) — what changed per release, including upgrade notes
