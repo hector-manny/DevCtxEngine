@@ -166,7 +166,8 @@ $$;
 -- embedding as text and cast `::vector` internally. The whole memory write is
 -- one transaction: the intro row plus a full replacement of its chunks.
 -- `mem` is the JSON of a `devctx_store::Memory` (snake_case keys) and MUST
--- already carry the team's `fingerprint`; `chunks` is `[{idx,text,emb,fp}, ...]`.
+-- already carry the team's `fingerprint`; `chunks` is `[{idx,text,emb}, ...]`
+-- (each chunk's fingerprint column is filled from the `fp` parameter).
 -- --------------------------------------------------------------------------
 create or replace function devctx_write_memory(
     team uuid, mem jsonb, intro_emb text, chunks jsonb, fp text
@@ -204,7 +205,7 @@ begin
     insert into memory_chunks (team_id, memory_id, chunk_idx, text, embedding, fingerprint)
     select team, mem->>'id', (c->>'idx')::int, coalesce(c->>'text',''),
            case when coalesce(c->>'emb','') = '' then null else (c->>'emb')::vector end,
-           coalesce(c->>'fp','')
+           fp
     from jsonb_array_elements(chunks) as c;
 end $$;
 
