@@ -201,7 +201,11 @@ impl SupabaseStore {
         // Intro vector (chunk 0) lives on the memory row; the body windows
         // (chunk 1..) become `memory_chunks` rows — the same split the DuckDB
         // path writes into the `vectors` table at levels memory/memory_chunk.
-        let chunks = memory_chunks(&memory.title, &memory.content, &MemoryChunkConfig::default());
+        let chunks = memory_chunks(
+            &memory.title,
+            &memory.content,
+            &MemoryChunkConfig::default(),
+        );
         let texts: Vec<String> = chunks.iter().map(|c| c.text.clone()).collect();
         let vectors = embedder.embed(&texts)?;
 
@@ -211,13 +215,11 @@ impl SupabaseStore {
             .zip(&vectors)
             .enumerate()
             .skip(1)
-            .map(|(idx, (c, v))| {
-                json!({ "idx": idx, "text": c.text, "emb": vec_literal(v) })
-            })
+            .map(|(idx, (c, v))| json!({ "idx": idx, "text": c.text, "emb": vec_literal(v) }))
             .collect();
 
-        let mem_json = serde_json::to_value(&memory)
-            .map_err(|e| SupabaseError::BadResponse(e.to_string()))?;
+        let mem_json =
+            serde_json::to_value(&memory).map_err(|e| SupabaseError::BadResponse(e.to_string()))?;
         self.client.rpc(
             "devctx_write_memory",
             json!({
@@ -289,10 +291,7 @@ impl SupabaseStore {
             if m.deleted_at.is_some() {
                 continue;
             }
-            let score = blend(
-                intro.get(&m.id).copied(),
-                best_chunk.get(&m.id).copied(),
-            );
+            let score = blend(intro.get(&m.id).copied(), best_chunk.get(&m.id).copied());
             out.push(RecalledMemory { memory: m, score });
         }
         out.sort_by(|a, b| {
@@ -311,10 +310,7 @@ impl SupabaseStore {
             ("select", MEM_COLS.to_string()),
             self.eq_team(),
             ("deleted_at", "is.null".into()),
-            (
-                "or",
-                "(project.eq.@global,project.like.@group:*)".into(),
-            ),
+            ("or", "(project.eq.@global,project.like.@group:*)".into()),
             ("order", "updated_at.desc".into()),
         ];
         if limit > 0 {
@@ -364,10 +360,8 @@ impl SupabaseStore {
     pub fn forget_memory(&self, id: &str) -> Result<bool> {
         let existed = self.get_memory(id)?.is_some();
         if existed {
-            self.client.delete(
-                "memories",
-                &[self.eq_team(), ("id", format!("eq.{id}"))],
-            )?;
+            self.client
+                .delete("memories", &[self.eq_team(), ("id", format!("eq.{id}"))])?;
         }
         Ok(existed)
     }
@@ -552,7 +546,10 @@ fn vec_literal(v: &[f32]) -> String {
 /// Deserialize a batch of `memories` rows (each a `Memory`-shaped object).
 fn parse_memories(rows: Vec<Value>) -> Result<Vec<Memory>> {
     rows.into_iter()
-        .map(|r| serde_json::from_value::<Memory>(r).map_err(|e| SupabaseError::BadResponse(e.to_string())))
+        .map(|r| {
+            serde_json::from_value::<Memory>(r)
+                .map_err(|e| SupabaseError::BadResponse(e.to_string()))
+        })
         .collect()
 }
 

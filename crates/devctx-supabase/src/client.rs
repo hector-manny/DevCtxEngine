@@ -94,10 +94,7 @@ impl SupabaseClient {
 
     /// A cheap liveness check: the REST root answers 200 for a valid key.
     pub fn healthy(&self) -> bool {
-        self.req("GET", "")
-            .query("limit", "0")
-            .call()
-            .is_ok()
+        self.req("GET", "").query("limit", "0").call().is_ok()
     }
 }
 
