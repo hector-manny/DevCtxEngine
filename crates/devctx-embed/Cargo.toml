@@ -1,0 +1,28 @@
+[package]
+name = "devctx-embed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Embedding providers for DevCtxEngine: local (fastembed/ort) + API (OpenAI/Voyage/custom)."
+
+[features]
+default = ["local"]
+# Gates the fastembed/ort-backed local provider. Disable to build API-only
+# (e.g. where the ONNX Runtime binary can't be fetched at build time).
+local = ["dep:fastembed"]
+# CUDA execution provider for local ONNX models (`device: cuda`). Needs an
+# NVIDIA driver plus CUDA 12 and cuDNN 9 at runtime; fetches ort's CUDA build.
+gpu = ["local", "dep:ort", "ort/cuda"]
+
+[dependencies]
+devctx-core.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }
+fastembed = { version = "4", optional = true }
+# Only to name `CUDAExecutionProvider`; pinned to the version fastembed uses.
+ort = { version = "=2.0.0-rc.9", default-features = false, optional = true }

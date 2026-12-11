@@ -1,0 +1,138 @@
+name: release
+
+# Tag-driven: `git tag v0.2.0 && git push --tags` publishes the binaries.
+#
+# Built on GitHub's runners rather than a developer's machine on purpose — the
+# build compiles DuckDB from source and pulls the ONNX Runtime, which is twenty
+# minutes and a working network, neither of which belongs in the path between
+# "I want to install this" and having it.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # Nothing stood between a tag and published binaries. `ci` runs on `main`,
+  # but a tag does not ask whether it was green: `main` carried a failing
+  # check for four days in August and the next tag would have shipped over it
+  # without a word. Twenty minutes of building for three platforms, and an
+  # install script pointing at the result, is too much to spend on a commit
+  # whose tests nobody ran.
+  #
+  # One runner, the same checks `ci` makes, and the build waits for it.
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: fmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: test
+        run: cargo test --all --locked
+
+  build:
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      # A tarball rather than a bare binary: it keeps the executable bit through
+      # the download, which a raw asset does not.
+      - name: Package
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="devctx-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/devctx" "dist/$name/"
+          cp README.md LICENSE AGENTS.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          # Run it from inside `dist` so the checksum file names the archive
+          # relative to itself — `shasum -c` looks for exactly the path written
+          # here, and a path with a directory in it cannot be found from the
+          # directory the installer unpacks into.
+          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      # A .zip on Windows: there is no executable bit to preserve, and
+      # Expand-Archive is present on every machine while a gzip-capable tar is
+      # not. The checksum file keeps the same `<hash>  <name>` shape the other
+      # platforms write, so one parser serves both installers.
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "devctx-${{ matrix.target }}"
+          New-Item -ItemType Directory -Path "dist/$name" -Force | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/devctx.exe" "dist/$name/"
+          Copy-Item README.md, LICENSE, AGENTS.md "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Set-Content -NoNewline -Path "dist/$name.zip.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devctx-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz*
+            dist/*.zip*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            Install — macOS / Linux:
+
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | sh
+            ```
+
+            Windows (PowerShell):
+
+            ```powershell
+            irm https://raw.githubusercontent.com/${{ github.repository }}/main/install.ps1 | iex
+            ```
+
+            Then follow `AGENTS.md` — it is written for a coding agent, and
+            covers choosing an embedding model, migrating memories from an older
+            DevAI install, and the failures that are silent.

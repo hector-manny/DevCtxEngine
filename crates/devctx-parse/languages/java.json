@@ -1,0 +1,96 @@
+{
+  "name": "java",
+  "grammar": "java",
+  "extensions": [
+    "java"
+  ],
+  "definitions": "(class_declaration name: (identifier) @name) @definition.class\n(interface_declaration name: (identifier) @name) @definition.interface\n(annotation_type_declaration name: (identifier) @name) @definition.interface\n(enum_declaration name: (identifier) @name) @definition.enum\n(record_declaration name: (identifier) @name) @definition.record\n(method_declaration name: (identifier) @name) @definition.method\n(constructor_declaration name: (identifier) @name) @definition.constructor\n(field_declaration declarator: (variable_declarator name: (identifier) @name)) @definition.field\n(constant_declaration declarator: (variable_declarator name: (identifier) @name)) @definition.field",
+  "references": "(method_invocation name: (identifier) @name) @reference.call\n(object_creation_expression type: (_) @type) @reference.new\n(field_declaration type: (_) @type) @reference.type\n(constant_declaration type: (_) @type) @reference.type\n(formal_parameter type: (_) @type) @reference.type\n(local_variable_declaration type: (_) @type (#not-eq? @type \"var\")) @reference.type\n(method_declaration type: (_) @type) @reference.type",
+  "inherits": "(superclass (_) @inherit.extends)\n(class_declaration interfaces: (super_interfaces (type_list (_) @inherit.implements)))\n(enum_declaration interfaces: (super_interfaces (type_list (_) @inherit.implements)))\n(record_declaration interfaces: (super_interfaces (type_list (_) @inherit.implements)))\n(interface_declaration (extends_interfaces (type_list (_) @inherit.extends)))",
+  "types": "(field_declaration type: (_) @type declarator: (variable_declarator name: (identifier) @name)) @bind.field\n(constant_declaration type: (_) @type declarator: (variable_declarator name: (identifier) @name)) @bind.field\n(formal_parameter type: (_) @type name: (identifier) @name) @bind.param\n(local_variable_declaration type: (_) @type declarator: (variable_declarator name: (identifier) @name value: (_)? @init)) @bind.local\n(enhanced_for_statement type: (_) @type name: (identifier) @name value: (_) @iter) @bind.local\n(catch_formal_parameter (catch_type (_) @type) name: (identifier) @name) @bind.local\n(resource type: (_) @type name: (identifier) @name value: (_) @init) @bind.local\n(assignment_expression left: (field_access object: (this) field: (identifier) @name) right: (identifier) @init) @bind.assign\n(lambda_expression parameters: (identifier) @name) @bind.local\n(lambda_expression parameters: (inferred_parameters (identifier) @name)) @bind.local\n(instanceof_expression right: (_) @type name: (identifier) @name) @bind.local\n(type_pattern (_) @type (identifier) @name .) @bind.local",
+  "scopes": [
+    "class_body",
+    "interface_body",
+    "enum_body",
+    "record_declaration",
+    "method_declaration",
+    "constructor_declaration",
+    "constructor_body",
+    "block",
+    "lambda_expression",
+    "for_statement",
+    "enhanced_for_statement",
+    "catch_clause",
+    "try_with_resources_statement",
+    "switch_block_statement_group",
+    "switch_rule"
+  ],
+  "imports": "(import_declaration [(identifier) (scoped_identifier)] @import.path) @import\n(import_declaration [(identifier) (scoped_identifier)] @import.path (asterisk) @import.wildcard) @import",
+  "package": "(package_declaration [(identifier) (scoped_identifier)] @package)",
+  "type_names": [
+    "type_identifier",
+    "scoped_type_identifier"
+  ],
+  "function_kinds": [
+    "method_declaration",
+    "constructor_declaration"
+  ],
+  "container_kinds": [
+    "class_declaration",
+    "interface_declaration",
+    "enum_declaration",
+    "record_declaration"
+  ],
+  "overloads": true,
+  "scope_kinds": [
+    "enum_constant",
+    "constructor_declaration",
+    "variable_declarator"
+  ],
+  "platform_prefixes": [
+    "java.",
+    "javax.",
+    "jakarta.",
+    "jdk.",
+    "sun.",
+    "com.sun."
+  ],
+  "builtins": [
+    "String",
+    "Object",
+    "Integer",
+    "Long",
+    "Short",
+    "Byte",
+    "Boolean",
+    "Character",
+    "Double",
+    "Float",
+    "Number",
+    "Math",
+    "System",
+    "Thread",
+    "Runnable",
+    "Iterable",
+    "Comparable",
+    "CharSequence",
+    "StringBuilder",
+    "StringBuffer",
+    "Exception",
+    "RuntimeException",
+    "Error",
+    "Throwable",
+    "IllegalArgumentException",
+    "IllegalStateException",
+    "NullPointerException",
+    "UnsupportedOperationException",
+    "Override",
+    "Deprecated",
+    "SuppressWarnings",
+    "FunctionalInterface",
+    "Class",
+    "Enum",
+    "Record",
+    "Void"
+  ]
+}

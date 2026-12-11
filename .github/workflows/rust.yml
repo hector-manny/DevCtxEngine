@@ -1,0 +1,72 @@
+name: ci
+
+# `push` was unfiltered, so a branch with a PR open ran this twice for every
+# commit — once for the push and once for the pull request — doing the same
+# work in both. The pull request is the one that gates a merge; on `main` the
+# push is all there is.
+#
+# `fix/**` is the exception: a release builds Windows (and macOS) only when a
+# tag is pushed, so a platform-specific break would otherwise surface at the
+# one build nobody can retry without cutting another tag. Running on pushes to
+# `fix/**` lets such a fix be verified by `cross-check` before it is tagged.
+on:
+  push:
+    branches: [main, "fix/**"]
+  pull_request:
+
+# Only the tip of a branch is worth checking. Without this, pushing three
+# times in a minute leaves three runs going, and the two that no longer
+# describe anything still hold runners.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The repository is public and field measurements are taken on private
+      # codebases. Their identifiers go through aliases; this fails if a real
+      # one slips into a tracked file. The pattern is assembled from pieces so
+      # this file does not match itself.
+      - name: private identifiers
+        run: |
+          pattern="re""vfa|rn""pn|registro""exterior|tickets""-srv|/home/""snaven10|prepar""tida|oficina""service"
+          if git grep -n -i -E "$pattern" -- .; then
+            echo "::error::private identifiers found in tracked files (see above)"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: fmt
+        run: cargo fmt --all --check
+      # `--locked` because the release builds with it: a pull request that
+      # changes a dependency without committing the updated Cargo.lock passes
+      # every check here and then fails at the one build nobody can retry
+      # without cutting another tag.
+      - name: clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: test
+        run: cargo test --all --locked
+
+  # The release builds for Windows and macOS, but only at tag time, and `check`
+  # above runs on Linux alone: code that needs `libc` or `std::os::unix`
+  # compiles here and fails only on the tag. `cargo check` type-checks every
+  # target (tests and integration tests included) without paying for a link or
+  # for compiling DuckDB's C++, so it is cheap enough to run on every push.
+  cross-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # `--locked` for the same reason as in `check`.
+      - name: check
+        run: cargo check --workspace --all-targets --locked

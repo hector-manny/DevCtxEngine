@@ -1,0 +1,23 @@
+[package]
+name = "devctx-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "DuckDB-backed storage for DevCtxEngine: vectors + graph + memories."
+
+[features]
+# Measurement hooks of `impact_analysis` (TASK-009): the frontier forms and
+# the most-called symbols. Off in every release build.
+bench = []
+
+[dependencies]
+serde = { workspace = true }
+devctx-core.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+duckdb = { version = "1", features = ["bundled"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

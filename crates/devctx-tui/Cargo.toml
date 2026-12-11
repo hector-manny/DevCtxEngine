@@ -1,0 +1,21 @@
+[package]
+name = "devctx-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Interactive terminal UI for DevCtxEngine (ratatui): live search browser."
+
+[dependencies]
+devctx-core.workspace = true
+devctx-store = { path = "../devctx-store" }
+devctx-embed = { path = "../devctx-embed" }
+devctx-search = { path = "../devctx-search" }
+devctx-memory = { path = "../devctx-memory" }
+devctx-central = { path = "../devctx-central" }
+devctx-mcp = { path = "../devctx-mcp" }
+anyhow.workspace = true
+ratatui = "0.29"
+ureq = { version = "2", features = ["json"] }
+serde_json = "1"
