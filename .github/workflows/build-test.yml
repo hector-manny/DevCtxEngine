@@ -1,0 +1,34 @@
+name: build-test
+
+# A full `cargo build` + `cargo test` of the whole workspace on Linux — the one
+# platform where DuckDB's bundled C++ compiles without extra setup. The main
+# `ci` workflow already runs the test suite on pull requests; this one exists so
+# a feature branch (e.g. the Supabase backend work) can be built and tested
+# without opening a PR against `main`, and can be triggered by hand from the
+# Actions tab on any branch.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feat/**"
+      - "supabase/**"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # Caches the registry and target/ — the first run compiles DuckDB from
+      # source (~20 min), later runs reuse it.
+      - uses: Swatinem/rust-cache@v2
+      # `--locked` so a stale Cargo.lock fails here rather than at release time,
+      # matching the `ci` and release workflows.
+      - name: build
+        run: cargo build --workspace --locked
+      - name: test
+        run: cargo test --workspace --locked

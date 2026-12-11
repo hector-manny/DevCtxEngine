@@ -529,6 +529,10 @@ fn central_status_json(c: &Central) -> serde_json::Value {
     json!({
         "status": "ok",
         "role": "central",
+        "shared": {
+            "backend": c.config().shared.backend,
+            "remote": c.is_remote(),
+        },
         "memory": {
             "process": procmem::process_json(procmem::ProcMemory::read()),
             "models": { "embedder": embedder },
@@ -729,7 +733,7 @@ async fn recall(State(api): State<CentralApi>, Json(b): Json<RecallBody>) -> Res
 /// Permanently delete one shared memory and its vectors.
 async fn forget_memory(State(api): State<CentralApi>, Path(id): Path<String>) -> Response {
     run(api, move |c| {
-        let gone = c.store().forget_memory(&id).map_err(|e| e.to_string())?;
+        let gone = c.forget_memory(&id).map_err(|e| e.to_string())?;
         Ok(json!({ "id": id, "forgotten": gone }).to_string())
     })
     .await
@@ -739,7 +743,7 @@ async fn memories_by_id(State(api): State<CentralApi>, Json(body): Json<ByIdBody
     run(api, move |c| {
         let mut out = Vec::new();
         for id in &body.ids {
-            match c.store().get_memory(id) {
+            match c.get_memory(id) {
                 Ok(Some(m)) if m.deleted_at.is_none() => {
                     out.push(serde_json::to_value(&m).map_err(|e| e.to_string())?)
                 }
@@ -764,7 +768,6 @@ async fn memories_mentioning(
 ) -> Response {
     run(api, move |c| {
         let found = c
-            .store()
             .memories_mentioning(&body.label, body.limit.unwrap_or(20))
             .map_err(|e| e.to_string())?;
         let out: Vec<_> = found

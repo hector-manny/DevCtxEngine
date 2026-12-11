@@ -83,4 +83,8 @@ pub enum CentralError {
     /// A memory operation failed.
     #[error(transparent)]
     Memory(#[from] devctx_memory::MemoryError),
+
+    /// The Supabase shared backend failed.
+    #[error(transparent)]
+    Shared(#[from] devctx_supabase::SupabaseError),
 }

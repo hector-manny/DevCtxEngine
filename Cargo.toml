@@ -16,6 +16,7 @@ members = [
     "crates/devctx-api",
     "crates/devctx-tui",
     "crates/devctx-central",
+    "crates/devctx-supabase",
 ]
 
 [workspace.package]

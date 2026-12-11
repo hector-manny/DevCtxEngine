@@ -20,9 +20,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use devctx_core::config::{Embeddings, Project, ProjectConfig};
-use devctx_embed::{create_provider, EmbedSettings, EmbeddingProvider};
+use devctx_embed::{create_provider, embedding_fingerprint, EmbedSettings, EmbeddingProvider};
 use devctx_memory::{RecallQuery, RecalledMemory, RememberRequest, RememberResult};
-use devctx_store::{Memory, ProjectRecord, Store};
+use devctx_store::{Memory, ProjectIndexStats, ProjectRecord, Store};
+use devctx_supabase::SupabaseStore;
 
 pub use client::{CentralClient, ServeInfo};
 pub use config::{CentralConfig, Defaults};
@@ -72,6 +73,11 @@ pub struct Central {
     embedder: Mutex<Option<CachedEmbedder>>,
     /// How the embedder is built. `create_provider` outside of tests.
     factory: EmbedderFactory,
+    /// When set (config `shared.backend: supabase`), shared memories and the
+    /// project registry are routed here instead of the local DuckDB `store`.
+    /// The embedder above is still used — Supabase stores vectors the API
+    /// provider produces — so the whole team shares one hosted store.
+    remote: Option<SupabaseStore>,
 }
 
 type EmbedderFactory =
@@ -123,12 +129,29 @@ impl Central {
             }
         }
 
+        // Route the shared tiers to Supabase when the config asks for it. The
+        // local `store` above is still opened (it owns the WAL the daemon folds
+        // on exit, and stays the fallback), but shared memories and the registry
+        // go to the hosted store instead.
+        let remote = if config.shared.is_supabase() {
+            let dim = config.memory_dimension();
+            let fingerprint = embedding_fingerprint(&Self::memory_embed_settings_for(&config), dim);
+            Some(devctx_supabase::open_from_env(
+                &config.shared.url,
+                fingerprint,
+                dim,
+            )?)
+        } else {
+            None
+        };
+
         Ok(Self {
             paths,
             config,
             store,
             embedder: Mutex::new(None),
             factory: Box::new(|s| Ok(Arc::from(create_provider(s)?))),
+            remote,
         })
     }
 
@@ -159,20 +182,26 @@ impl Central {
 
     /// Settings for the embedder that owns the global vector space.
     pub fn memory_embed_settings(&self) -> EmbedSettings {
+        Self::memory_embed_settings_for(&self.config)
+    }
+
+    /// The same, from a config alone — needed before `self` exists (at open) to
+    /// compute the Supabase embedding fingerprint.
+    fn memory_embed_settings_for(config: &CentralConfig) -> EmbedSettings {
         // `model_dir` must be carried through: a user-defined ONNX model (e.g.
         // Granite) cannot be loaded without it, and dropping it here made the
         // central embedder depend on `DEVCTX_MODEL_DIR` being exported into
         // whatever process happened to auto-spawn the daemon.
-        let model_dir = if self.config.memory.model_dir.is_empty() {
-            self.config.defaults.embeddings.model_dir.clone()
+        let model_dir = if config.memory.model_dir.is_empty() {
+            config.defaults.embeddings.model_dir.clone()
         } else {
-            self.config.memory.model_dir.clone()
+            config.memory.model_dir.clone()
         };
         EmbedSettings::from_config(&Embeddings {
-            provider: self.config.memory.provider.clone(),
-            model: self.config.memory.model.clone(),
+            provider: config.memory.provider.clone(),
+            model: config.memory.model.clone(),
             model_dir,
-            device: self.config.defaults.embeddings.device,
+            device: config.defaults.embeddings.device,
             ..Default::default()
         })
     }
@@ -267,6 +296,9 @@ impl Central {
         if !devctx_memory::is_group(&req.scope) || req.group.is_empty() {
             req.scope = devctx_memory::SCOPE_GLOBAL.to_string();
         }
+        if let Some(remote) = &self.remote {
+            return Ok(remote.remember(embedder.as_ref(), &req)?);
+        }
         Ok(devctx_memory::remember(
             &self.store,
             embedder.as_ref(),
@@ -295,6 +327,9 @@ impl Central {
         limit: usize,
     ) -> Result<Vec<RecalledMemory>> {
         let embedder = self.embedder()?;
+        if let Some(remote) = &self.remote {
+            return Ok(remote.recall_in(embedder.as_ref(), project_key, query, repo, limit)?);
+        }
         Ok(devctx_memory::recall(
             &self.store,
             embedder.as_ref(),
@@ -319,15 +354,115 @@ impl Central {
     /// keeps them all under `@group:<name>`, and asking only for the global
     /// space answered "none" over thousands of rows.
     pub fn shared_memories(&self, limit: usize) -> Result<Vec<Memory>> {
+        if let Some(remote) = &self.remote {
+            return Ok(remote.shared_memories(limit)?);
+        }
         Ok(self.store.shared_memories(limit)?)
     }
 
     /// Counts of global memories, total and per type.
     pub fn memory_stats(&self) -> Result<devctx_store::MemoryStats> {
+        if let Some(remote) = &self.remote {
+            return Ok(remote.memory_stats()?);
+        }
         Ok(devctx_memory::memory_stats(
             &self.store,
             devctx_memory::GLOBAL_PROJECT,
         )?)
+    }
+
+    /// Fetch one shared memory by id (routes to Supabase when enabled).
+    ///
+    /// The daemon's `by-id` and symbol-link lookups go through here rather than
+    /// reaching into [`Central::store`], so they follow the active backend.
+    pub fn get_memory(&self, id: &str) -> Result<Option<Memory>> {
+        if let Some(remote) = &self.remote {
+            return Ok(remote.get_memory(id)?);
+        }
+        Ok(self.store.get_memory(id)?)
+    }
+
+    /// Permanently delete one shared memory and its vectors.
+    pub fn forget_memory(&self, id: &str) -> Result<bool> {
+        if let Some(remote) = &self.remote {
+            return Ok(remote.forget_memory(id)?);
+        }
+        Ok(self.store.forget_memory(id)?)
+    }
+
+    /// Shared memories whose text or `files` field mentions `label`.
+    pub fn memories_mentioning(&self, label: &str, limit: usize) -> Result<Vec<Memory>> {
+        if let Some(remote) = &self.remote {
+            return Ok(remote.memories_mentioning(label, limit)?);
+        }
+        Ok(self.store.memories_mentioning(label, limit)?)
+    }
+
+    /// Whether the shared tiers are backed by Supabase.
+    pub fn is_remote(&self) -> bool {
+        self.remote.is_some()
+    }
+
+    /// A liveness check for the active shared backend.
+    pub fn backend_healthy(&self) -> bool {
+        match &self.remote {
+            Some(remote) => remote.healthy(),
+            None => true,
+        }
+    }
+
+    // --- registry persistence, routed to the active backend ---
+    // The registration *logic* (path canonicalization, name resolution, history
+    // carry-over) stays in `register`/`refresh`/`record_index`; only these
+    // storage calls branch between DuckDB and Supabase.
+
+    fn p_get_project(&self, name: &str) -> Result<Option<ProjectRecord>> {
+        match &self.remote {
+            Some(r) => Ok(r.get_project(name)?),
+            None => Ok(self.store.get_project(name)?),
+        }
+    }
+
+    fn p_find_by_path(&self, path: &str) -> Result<Option<ProjectRecord>> {
+        match &self.remote {
+            Some(r) => Ok(r.find_project_by_path(path)?),
+            None => Ok(self.store.find_project_by_path(path)?),
+        }
+    }
+
+    fn p_list(&self, include_inactive: bool) -> Result<Vec<ProjectRecord>> {
+        match &self.remote {
+            Some(r) => Ok(r.list_projects(include_inactive)?),
+            None => Ok(self.store.list_projects(include_inactive)?),
+        }
+    }
+
+    fn p_upsert(&self, record: &ProjectRecord) -> Result<()> {
+        match &self.remote {
+            Some(r) => Ok(r.upsert_project(record)?),
+            None => Ok(self.store.upsert_project(record)?),
+        }
+    }
+
+    fn p_delete(&self, name: &str) -> Result<bool> {
+        match &self.remote {
+            Some(r) => Ok(r.delete_project(name)?),
+            None => Ok(self.store.delete_project(name)?),
+        }
+    }
+
+    fn p_set_active(&self, name: &str, active: bool, now: &str) -> Result<bool> {
+        match &self.remote {
+            Some(r) => Ok(r.set_project_active(name, active, now)?),
+            None => Ok(self.store.set_project_active(name, active, now)?),
+        }
+    }
+
+    fn p_update_stats(&self, name: &str, stats: &ProjectIndexStats, now: &str) -> Result<bool> {
+        match &self.remote {
+            Some(r) => Ok(r.update_project_index_stats(name, stats, now)?),
+            None => Ok(self.store.update_project_index_stats(name, stats, now)?),
+        }
     }
 
     /// Register a repository, or update its entry if it is already known.
@@ -366,7 +501,7 @@ impl Central {
 
         // A different repository already holds this name: refuse rather than
         // silently repointing it.
-        if let Some(existing) = self.store.get_project(&name)? {
+        if let Some(existing) = self.p_get_project(&name)? {
             if existing.path != path_str {
                 return Err(CentralError::NameTaken {
                     name,
@@ -377,10 +512,10 @@ impl Central {
 
         // This repository may already be registered — possibly under another
         // name, if the caller is renaming it.
-        let previous = self.store.find_project_by_path(&path_str)?;
+        let previous = self.p_find_by_path(&path_str)?;
         if let Some(prev) = &previous {
             if prev.name != name {
-                self.store.delete_project(&prev.name)?;
+                self.p_delete(&prev.name)?;
             }
         }
 
@@ -418,7 +553,7 @@ impl Central {
             updated_at: req.now.clone(),
             active: true,
         };
-        self.store.upsert_project(&record)?;
+        self.p_upsert(&record)?;
         Ok(record)
     }
 
@@ -433,20 +568,17 @@ impl Central {
         stats: &devctx_store::ProjectIndexStats,
         now: &str,
     ) -> Result<bool> {
-        let Some(project) = self.store.find_project_by_path(repo_path)? else {
+        let Some(project) = self.p_find_by_path(repo_path)? else {
             return Ok(false);
         };
-        Ok(self
-            .store
-            .update_project_index_stats(&project.name, stats, now)?)
+        self.p_update_stats(&project.name, stats, now)
     }
 
     /// Re-read a registered project's config from disk and update its row — the
     /// way an edit to `.devctx/config.yaml` reaches the registry.
     pub fn refresh(&self, name: &str, now: &str) -> Result<ProjectRecord> {
         let existing = self
-            .store
-            .get_project(name)?
+            .p_get_project(name)?
             .ok_or_else(|| CentralError::UnknownProject(name.to_string()))?;
         self.register(&RegisterRequest {
             root: PathBuf::from(&existing.path),
@@ -460,22 +592,22 @@ impl Central {
 
     /// List registered projects by name.
     pub fn list(&self, include_inactive: bool) -> Result<Vec<ProjectRecord>> {
-        Ok(self.store.list_projects(include_inactive)?)
+        self.p_list(include_inactive)
     }
 
     /// Fetch one project by name.
     pub fn get(&self, name: &str) -> Result<Option<ProjectRecord>> {
-        Ok(self.store.get_project(name)?)
+        self.p_get_project(name)
     }
 
     /// Hide a project from the default listing, keeping its row.
     pub fn deactivate(&self, name: &str, now: &str) -> Result<bool> {
-        Ok(self.store.set_project_active(name, false, now)?)
+        self.p_set_active(name, false, now)
     }
 
     /// Drop a project's row entirely. The repository itself is left untouched.
     pub fn remove(&self, name: &str) -> Result<bool> {
-        Ok(self.store.delete_project(name)?)
+        self.p_delete(name)
     }
 
     /// A project config seeded from the central defaults.
